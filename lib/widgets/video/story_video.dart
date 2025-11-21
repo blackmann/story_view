@@ -50,7 +50,6 @@ class _StoryVideoState extends State<StoryVideo> {
   @override
   void initState() {
     super.initState();
-    // Pause the story immediately while video loads
     widget.storyController?.pause();
     _loadVideo();
   }

@@ -25,6 +25,7 @@ class StoryView extends StatefulWidget {
   final bool isRtl;
   final EdgeInsetsGeometry buttonPadding;
   final VoidCallback? onMoveToPreviousPage;
+  final VoidCallback? onDoubleTap;
 
   const StoryView({
     super.key,
@@ -34,6 +35,7 @@ class StoryView extends StatefulWidget {
     this.onStoryShow,
     this.onVerticalSwipeComplete,
     this.onMoveToPreviousPage,
+    this.onDoubleTap,
     this.progressPosition = ProgressPosition.top,
     this.repeat = false,
     this.inline = false,
@@ -241,7 +243,8 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
             _buildIndicators(),
 
           // 3. Gesture Detectors (Overlay)
-          _wrapWithVerticalSwipe(_buildGestures()),
+          _wrapWithVerticalSwipe(),
+          _buildGestures(),
         ],
       ),
     );
@@ -327,10 +330,11 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
     // in the Vertical Swipe Gesture Detector below.
   }
 
-  Widget _wrapWithVerticalSwipe(Widget child) {
-    if (widget.onVerticalSwipeComplete == null) return child;
+  Widget _wrapWithVerticalSwipe() {
+    if (widget.onVerticalSwipeComplete == null) return SizedBox.shrink();
 
     return GestureDetector(
+      onDoubleTap: widget.onDoubleTap,
       onVerticalDragStart: (_) => widget.controller.pause(),
       onVerticalDragCancel: () => widget.controller.play(),
       onVerticalDragUpdate: (details) {
@@ -344,7 +348,6 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
         }
         _verticalDragInfo = null;
       },
-      child: child,
     );
   }
 }

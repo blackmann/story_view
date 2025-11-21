@@ -3,10 +3,6 @@ import 'package:flutter/material.dart';
 
 import '../../utils/enum.dart';
 
-/**
- * @name VideoContentView
- * @description Stateless widget that shows a video player or loading/error widgets based on video loading state.
- */
 class VideoContentView extends StatelessWidget {
   final LoadState videoLoadState;
   final BetterPlayerController? playerController;
