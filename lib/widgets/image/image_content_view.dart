@@ -5,10 +5,6 @@ import 'package:flutter/material.dart';
 import '../../utils/enum.dart';
 import '../../utils/image_loader.dart';
 
-/**
- * @name ImageContentView
- * @description Stateless widget that displays an image based on loading state: success, failure, or loading.
- */
 class ImageContentView extends StatelessWidget {
   final ImageLoader imageLoader;
   final BoxFit? fit;

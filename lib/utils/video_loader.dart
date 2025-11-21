@@ -1,50 +1,70 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:ui';
 
-import 'package:flutter/material.dart';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 
 import '../utils/enum.dart';
 
 class VideoLoader {
-  String url;
+  final String url;
+  final Map<String, String>? requestHeaders;
 
   File? videoFile;
-
-  Map<String, dynamic>? requestHeaders;
-
   LoadState state = LoadState.loading;
+
+  StreamSubscription<FileResponse>? _subscription;
 
   VideoLoader(this.url, {this.requestHeaders});
 
-  void loadVideo(VoidCallback onComplete, VoidCallback onLoading) {
+  void loadVideo(VoidCallback onComplete, {VoidCallback? onLoading}) {
+    // 1. Notify loading state
+    onLoading?.call();
+    this.state = LoadState.loading;
+
+    // 2. Check if already loaded
+    if (this.videoFile != null) {
+      this.state = LoadState.success;
+      onComplete();
+      return; // Important: Stop execution here if already loaded
+    }
+
+    // 3. Start stream
     try {
-      onLoading();
-      if (this.videoFile != null) {
-        this.state = LoadState.success;
-        onComplete();
-      }
+      _subscription?.cancel();
 
-      final Stream<FileResponse> fileStream = DefaultCacheManager()
-          .getFileStream(
-            this.url,
-            headers: this.requestHeaders as Map<String, String>?,
-          );
+      final stream = DefaultCacheManager().getFileStream(
+        this.url,
+        headers: this.requestHeaders,
+      );
 
-      fileStream.listen((fileResponse) {
-        if (fileResponse is FileInfo) {
-          if (this.videoFile == null) {
-            this.state = LoadState.success;
-            this.videoFile = fileResponse.file;
-            onComplete();
+      _subscription = stream.listen(
+        (fileResponse) {
+          if (fileResponse is FileInfo) {
+            if (this.videoFile == null) {
+              this.videoFile = fileResponse.file;
+              this.state = LoadState.success;
+              onComplete();
+            }
           }
-        }
-      });
+        },
+        onError: (error) {
+          this.state = LoadState.failure;
+          // You might want to add an onError callback parameter to loadVideo
+          // to notify the UI of the failure.
+        },
+      );
     } catch (e) {
-      this.state = LoadState.loading;
+      this.state = LoadState.failure;
     }
   }
 
   void showLoading() {
     this.state = LoadState.loading;
+  }
+
+  /// Cancel active downloads/listeners to prevent memory leaks
+  void dispose() {
+    _subscription?.cancel();
   }
 }

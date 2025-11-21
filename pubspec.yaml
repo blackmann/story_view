@@ -12,5 +12,5 @@ dependencies:
   flutter_cache_manager: ^3.4.1
   rxdart: ^0.28.0
   collection: ^1.19.1
-  better_player_plus: ^1.1.2
+  better_player_plus: ^1.1.5
 

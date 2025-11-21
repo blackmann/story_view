@@ -1,12 +1,10 @@
-import 'package:collection/collection.dart' show IterableExtension;
 import 'package:flutter/material.dart';
-
 import '../utils/page_data.dart';
 import 'story_progress_indicator.dart';
 
 /// Horizontal bar displaying a row of [StoryProgressIndicator] based on the
 /// [pages] provided.
-class PageBar extends StatefulWidget {
+class PageBar extends StatelessWidget {
   final List<PageData> pages;
   final Animation<double>? animation;
   final double indicatorHeight;
@@ -14,65 +12,70 @@ class PageBar extends StatefulWidget {
   final Color? indicatorForegroundColor;
   final bool isRtl;
 
-  PageBar(
+  const PageBar(
     this.pages,
     this.animation, {
-    required this.isRtl,
+    super.key,
+    this.isRtl = false, // Added default
     this.indicatorHeight = 5,
     this.indicatorColor,
     this.indicatorForegroundColor,
-    Key? key,
-  }) : super(key: key);
+  });
 
-  @override
-  State<StatefulWidget> createState() {
-    return PageBarState();
-  }
-}
-
-class PageBarState extends State<PageBar> {
-  double spacing = 4;
-
-  @override
-  void initState() {
-    super.initState();
-
-    int count = widget.pages.length;
-    spacing = (count > 15) ? 2 : ((count > 10) ? 3 : 4);
-
-    widget.animation!.addListener(() {
-      setState(() {});
-    });
-  }
-
-  @override
-  void setState(fn) {
-    if (mounted) {
-      super.setState(fn);
-    }
-  }
-
-  bool isPlaying(PageData page) {
-    return widget.pages.firstWhereOrNull((it) => !it.shown) == page;
+  double _getSpacing(int count) {
+    if (count > 15) return 2.0;
+    if (count > 10) return 3.0;
+    return 4.0;
   }
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      children: widget.pages.map((it) {
-        return Expanded(
-          child: Container(
-            padding: EdgeInsetsDirectional.only(start: this.spacing),
-            child: StoryProgressIndicator(
-              isPlaying(it) ? widget.animation!.value : (it.shown ? 1 : 0),
-              indicatorHeight: widget.indicatorHeight,
-              indicatorColor: widget.indicatorColor,
-              indicatorForegroundColor: widget.indicatorForegroundColor,
-              isRtl: widget.isRtl,
-            ),
-          ),
+    final spacing = _getSpacing(pages.length);
+    
+    // Find the index of the first page that hasn't been shown yet.
+    // If all are shown, -1 indicates the story is complete.
+    final activeIndex = pages.indexWhere((it) => !it.shown);
+
+    return AnimatedBuilder(
+      animation: animation ?? const AlwaysStoppedAnimation(0),
+      builder: (context, child) {
+        return Row(
+          children: List.generate(pages.length, (index) {
+            return Expanded(
+              child: Padding(
+                // Only add padding to the start of items after the first one
+                padding: EdgeInsetsDirectional.only(
+                  start: index == 0 ? 0 : spacing,
+                ),
+                child: StoryProgressIndicator(
+                  _getIndicatorValue(index, activeIndex),
+                  indicatorHeight: indicatorHeight,
+                  indicatorColor: indicatorColor,
+                  indicatorForegroundColor: indicatorForegroundColor,
+                  isRtl: isRtl,
+                ),
+              ),
+            );
+          }),
         );
-      }).toList(),
+      },
     );
+  }
+
+  double _getIndicatorValue(int index, int activeIndex) {
+    // If the activeIndex is -1, it means all pages are shown (progress 1.0)
+    // OR no pages are found. Assuming valid list:
+    if (activeIndex == -1) return 1.0;
+
+    if (index < activeIndex) {
+      // Page already shown
+      return 1.0;
+    } else if (index == activeIndex) {
+      // Currently playing page
+      return animation?.value ?? 0.0;
+    } else {
+      // Future page
+      return 0.0;
+    }
   }
 }

@@ -13,27 +13,25 @@ import 'image_content_view.dart';
 /// forward animated media.
 class StoryImage extends StatefulWidget {
   final ImageLoader imageLoader;
-
   final BoxFit? fit;
-
   final StoryController? controller;
   final Widget? loadingWidget;
   final Widget? errorWidget;
 
-  StoryImage(
+  const StoryImage(
     this.imageLoader, {
-    Key? key,
+    super.key,
     this.controller,
     this.fit,
     this.loadingWidget,
     this.errorWidget,
-  }) : super(key: key ?? UniqueKey());
+  });
 
   /// Use this shorthand to fetch images/gifs from the provided [url]
   factory StoryImage.url(
     String url, {
     StoryController? controller,
-    Map<String, dynamic>? requestHeaders,
+    Map<String, String>? requestHeaders,
     BoxFit fit = BoxFit.fitWidth,
     Widget? loadingWidget,
     Widget? errorWidget,
@@ -50,96 +48,95 @@ class StoryImage extends StatefulWidget {
   }
 
   @override
-  State<StatefulWidget> createState() => StoryImageState();
+  State<StoryImage> createState() => _StoryImageState();
 }
 
-class StoryImageState extends State<StoryImage> {
-  ui.Image? currentFrame;
-
-  Timer? _timer;
-
+class _StoryImageState extends State<StoryImage> {
+  ui.Image? _currentFrame;
+  Timer? _frameTimer;
   StreamSubscription<PlaybackState>? _streamSubscription;
+
+  // Track local state to avoid accessing stream.value directly
+  PlaybackState _currentPlaybackState = PlaybackState.play;
 
   @override
   void initState() {
     super.initState();
-
-    if (widget.controller != null) {
-      this._streamSubscription = widget.controller!.playbackNotifier.listen((
-        playbackState,
-      ) {
-        // for the case of gifs we need to pause/play
-        if (widget.imageLoader.frames == null) {
-          return;
-        }
-
-        if (playbackState == PlaybackState.pause) {
-          this._timer?.cancel();
-        } else {
-          forward();
-        }
-      });
-    }
-
-    widget.controller?.pause();
-
-    widget.imageLoader.loadImage(() async {
-      if (mounted) {
-        if (widget.imageLoader.state == LoadState.success) {
-          widget.controller?.play();
-          forward();
-        } else {
-          // refresh to show error
-          setState(() {});
-        }
-      }
-    });
+    _setupControllerListener();
+    _loadImage();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    widget.imageLoader.dispose();
+    _frameTimer?.cancel();
     _streamSubscription?.cancel();
-
     super.dispose();
   }
 
-  @override
-  void setState(fn) {
-    if (mounted) {
-      super.setState(fn);
-    }
+  void _setupControllerListener() {
+    if (widget.controller == null) return;
+
+    // Initially pause until loaded
+    widget.controller!.pause();
+
+    _streamSubscription = widget.controller!.playbackNotifier.listen((status) {
+      _currentPlaybackState = status;
+
+      // If it's a static image (no frames), we don't need animation logic
+      if (widget.imageLoader.frames == null) return;
+
+      if (status == PlaybackState.pause) {
+        _frameTimer?.cancel();
+      } else {
+        _animate();
+      }
+    });
   }
 
-  void forward() async {
-    this._timer?.cancel();
+  void _loadImage() {
+    widget.imageLoader.loadImage(() async {
+      if (!mounted) return;
 
-    if (widget.controller != null &&
-        widget.controller!.playbackNotifier.stream.value ==
-            PlaybackState.pause) {
+      if (widget.imageLoader.state == LoadState.success) {
+        widget.controller?.play();
+        _animate();
+      } else {
+        // Refresh to show errorWidget
+        setState(() {});
+      }
+    });
+  }
+
+  Future<void> _animate() async {
+    _frameTimer?.cancel();
+
+    // Don't animate if paused or if there are no frames to animate
+    if (_currentPlaybackState == PlaybackState.pause ||
+        widget.imageLoader.frames == null) {
       return;
     }
 
     final nextFrame = await widget.imageLoader.frames!.getNextFrame();
 
-    this.currentFrame = nextFrame.image;
+    if (!mounted) return;
 
-    if (nextFrame.duration > Duration(milliseconds: 0)) {
-      this._timer = Timer(nextFrame.duration, forward);
+    setState(() {
+      _currentFrame = nextFrame.image;
+    });
+
+    if (nextFrame.duration > Duration.zero) {
+      _frameTimer = Timer(nextFrame.duration, _animate);
     }
-
-    setState(() {});
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      height: double.infinity,
+    return SizedBox.expand(
       child: ImageContentView(
         imageLoader: widget.imageLoader,
         fit: widget.fit,
-        currentFrame: this.currentFrame,
+        currentFrame: _currentFrame,
         loadingWidget: widget.loadingWidget,
         errorWidget: widget.errorWidget,
       ),

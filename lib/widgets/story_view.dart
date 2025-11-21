@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:collection/collection.dart' show IterableExtension;
 import 'package:flutter/material.dart';
 
 import '../controller/story_controller.dart';
@@ -10,198 +9,137 @@ import '../utils/utils.dart';
 import 'page_bar.dart';
 import 'story_item.dart';
 
-/// Widget to display stories just like Whatsapp and Instagram. Can also be used
-/// inline/inside [ListView] or [Column] just like Google News app. Comes with
-/// gestures to pause, forward and go to previous page.
 class StoryView extends StatefulWidget {
-  /// The pages to displayed.
   final List<StoryItem> storyItems;
-
-  /// Callback for when a full cycle of story is shown. This will be called
-  /// each time the full story completes when [repeat] is set to `true`.
-  final VoidCallback? onComplete;
-
-  /// Callback for when a vertical swipe gesture is detected. If you do not
-  /// want to listen to such event, do not provide it. For instance,
-  /// for inline stories inside ListViews, it is preferrable to not to
-  /// provide this callback so as to enable scroll events on the list view.
-  final Function(Direction?)? onVerticalSwipeComplete;
-
-  /// Callback for when a story and it index is currently being shown.
-  final void Function(StoryItem storyItem, int index)? onStoryShow;
-
-  /// Where the progress indicator should be placed.
-  final ProgressPosition progressPosition;
-
-  /// Should the story be repeated forever?
-  final bool repeat;
-
-  /// If you would like to display the story as full-page, then set this to
-  /// `false`. But in case you would display this as part of a page (eg. in
-  /// a [ListView] or [Column]) then set this to `true`.
-  final bool inline;
-
-  /// Controls the playback of the stories
   final StoryController controller;
-
-  /// Indicator Color
+  final VoidCallback? onComplete;
+  final Function(Direction?)? onVerticalSwipeComplete;
+  final void Function(StoryItem storyItem, int index)? onStoryShow;
+  final ProgressPosition progressPosition;
+  final bool repeat;
+  final bool inline;
   final Color? indicatorColor;
-
-  /// Indicator Foreground Color
   final Color? indicatorForegroundColor;
-
-  /// Determine the height of the indicator
   final double indicatorHeight;
-
-  /// Use this if you want to give outer padding to the indicator
-  final EdgeInsetsGeometry indicatorOuterPadding;
-
-  /// Use this if you want to display the story in a right to left language
+  final EdgeInsetsGeometry indicatorMargin;
   final bool isRtl;
-
-  /// Use this if you want to give padding to the buttons
   final EdgeInsetsGeometry buttonPadding;
+  final VoidCallback? onMoveToPreviousPage;
 
-  final void Function()? onMoveToPreviousPage;
-
-  StoryView({
+  const StoryView({
+    super.key,
     required this.storyItems,
     required this.controller,
-    this.isRtl = false,
     this.onComplete,
     this.onStoryShow,
+    this.onVerticalSwipeComplete,
+    this.onMoveToPreviousPage,
     this.progressPosition = ProgressPosition.top,
     this.repeat = false,
     this.inline = false,
-    this.onVerticalSwipeComplete,
+    this.isRtl = false,
     this.indicatorColor,
     this.indicatorForegroundColor,
-    this.onMoveToPreviousPage,
     this.indicatorHeight = 5,
     this.buttonPadding = EdgeInsets.zero,
-    this.indicatorOuterPadding = const EdgeInsets.symmetric(
+    this.indicatorMargin = const EdgeInsets.symmetric(
       horizontal: 16,
       vertical: 8,
     ),
   });
 
   @override
-  State<StatefulWidget> createState() {
-    return StoryViewState();
-  }
+  State<StoryView> createState() => _StoryViewState();
 }
 
-class StoryViewState extends State<StoryView> with TickerProviderStateMixin {
+class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
   AnimationController? _animationController;
   Animation<double>? _currentAnimation;
-  Timer? _nextDebouncer;
-
+  Timer? _debounceTimer;
   StreamSubscription<PlaybackState>? _playbackSubscription;
+  VerticalDragInfo? _verticalDragInfo;
 
-  VerticalDragInfo? verticalDragInfo;
+  int _currentIndex = 0;
 
-  StoryItem get _currentStory {
-    StoryItem? item = widget.storyItems.firstWhereOrNull((it) => !it.shown);
-    item ??= widget.storyItems.first;
-    return item;
-  }
-
-  Widget get _currentView {
-    StoryItem? item = widget.storyItems.firstWhereOrNull((it) => !it.shown);
-    item ??= widget.storyItems.first;
-    return item.view;
-  }
+  StoryItem get _currentStoryItem => widget.storyItems[_currentIndex];
 
   @override
   void initState() {
     super.initState();
-    // All pages after the first unshown page should have their shown value as
-    // false
-    final firstPage = widget.storyItems.firstWhereOrNull((it) => !it.shown);
-    if (firstPage == null) {
-      widget.storyItems.forEach((it2) {
-        it2.shown = false;
-      });
+    if (widget.storyItems.isEmpty) return;
+
+    // Find the first story that hasn't been seen yet
+    final firstUnseenIndex = widget.storyItems.indexWhere(
+      (it) => !it.isSeenBefore,
+    );
+
+    if (firstUnseenIndex == -1) {
+      // All seen, start from 0 and reset flags
+      _currentIndex = 0;
+      for (var item in widget.storyItems) {
+        item.isSeenBefore = false;
+      }
     } else {
-      final lastShownPos = widget.storyItems.indexOf(firstPage);
-      widget.storyItems.sublist(lastShownPos).forEach((it) {
-        it.shown = false;
-      });
+      _currentIndex = firstUnseenIndex;
+      // Mark all previous as seen, all future as unseen (safety check)
+      for (int i = 0; i < widget.storyItems.length; i++) {
+        widget.storyItems[i].isSeenBefore = i < _currentIndex;
+      }
     }
 
-    this._playbackSubscription = widget.controller.playbackNotifier.listen((
-      playbackStatus,
-    ) {
-      switch (playbackStatus) {
+    _subscribeToController();
+    _play();
+  }
+
+  void _subscribeToController() {
+    _playbackSubscription = widget.controller.playbackNotifier.listen((status) {
+      switch (status) {
         case PlaybackState.play:
-          _removeNextHold();
-          this._animationController?.forward();
+          _cancelDebouncer();
+          _animationController?.forward();
           break;
-
         case PlaybackState.pause:
-          _holdNext(); // then pause animation
-          this._animationController?.stop(canceled: false);
+          _startDebouncer();
+          _animationController?.stop(canceled: false);
           break;
-
         case PlaybackState.next:
-          _removeNextHold();
+          _cancelDebouncer();
           _goForward();
           break;
-
         case PlaybackState.previous:
-          _removeNextHold();
+          _cancelDebouncer();
           _goBack();
           break;
       }
     });
-    _play();
   }
 
   @override
   void dispose() {
-    _clearDebouncer();
-
+    _cancelDebouncer();
     _animationController?.dispose();
     _playbackSubscription?.cancel();
-
     super.dispose();
   }
 
-  @override
-  void setState(fn) {
-    if (mounted) {
-      super.setState(fn);
-    }
-  }
+  // --- Playback Logic ---
 
   void _play() {
     _animationController?.dispose();
-    // get the next playing page
-    StoryItem? storyItem = widget.storyItems.firstWhereOrNull(
-      (it) => !it.shown,
-    );
-    storyItem ??= widget.storyItems.first;
 
-    final int storyItemIndex = widget.storyItems.indexOf(storyItem);
+    final storyItem = _currentStoryItem;
 
-    if (widget.onStoryShow != null) {
-      widget.onStoryShow!(storyItem, storyItemIndex);
-    }
+    widget.onStoryShow?.call(storyItem, _currentIndex);
 
     _animationController = AnimationController(
-      duration: storyItem.duration,
+      duration: storyItem.storyDuration,
       vsync: this,
     );
 
     _animationController!.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
-        storyItem!.shown = true;
-        if (widget.storyItems.last != storyItem) {
-          _beginPlay();
-        } else {
-          // done playing
-          _onComplete();
-        }
+        storyItem.isSeenBefore = true;
+        _goForward();
       }
     });
 
@@ -210,205 +148,203 @@ class StoryViewState extends State<StoryView> with TickerProviderStateMixin {
       end: 1.0,
     ).animate(_animationController!);
 
+    // Notify controller we are playing
     widget.controller.play();
   }
 
-  void _beginPlay() {
-    setState(() {});
-    _play();
-  }
+  void _goForward() {
+    if (_currentIndex != widget.storyItems.length - 1) {
+      _animationController?.stop();
+      // Mark current as seen before moving
+      _currentStoryItem.isSeenBefore = true;
 
-  void _onComplete() {
-    if (widget.onComplete != null) {
-      widget.controller.pause();
-      widget.onComplete!();
-    }
-
-    if (widget.repeat) {
-      widget.storyItems.forEach((it) {
-        it.shown = false;
+      setState(() {
+        _currentIndex++;
       });
-
-      _beginPlay();
+      _play();
+    } else {
+      // Last item completed
+      _currentStoryItem.isSeenBefore = true;
+      _animationController?.animateTo(
+        1.0,
+        duration: const Duration(milliseconds: 10),
+      );
+      _onComplete();
     }
   }
 
   void _goBack() {
-    _animationController!.stop();
+    _animationController?.stop();
 
-    if (this._currentStory == widget.storyItems.first) {
+    if (_currentIndex == 0) {
+      // If at first page, try to delegate to parent or restart
       if (widget.onMoveToPreviousPage != null) {
-        widget.onMoveToPreviousPage!.call();
+        widget.onMoveToPreviousPage!();
       } else {
-        _beginPlay();
+        // Restart current story
+        _currentStoryItem.isSeenBefore = false;
+        _play();
       }
     } else {
-      this._currentStory.shown = false;
-      int lastPos = widget.storyItems.indexOf(this._currentStory);
-      final previous = widget.storyItems[lastPos - 1];
-
-      previous.shown = false;
-
-      _beginPlay();
+      // Move to previous
+      _currentStoryItem.isSeenBefore = false;
+      setState(() {
+        _currentIndex--;
+        _currentStoryItem.isSeenBefore = false;
+      });
+      _play();
     }
   }
 
-  void _goForward() {
-    if (this._currentStory != widget.storyItems.last) {
-      _animationController!.stop();
+  void _onComplete() {
+    widget.controller.pause();
+    widget.onComplete?.call();
 
-      // get last showing
-      final _last = this._currentStory;
-
-      _last.shown = true;
-      if (_last != widget.storyItems.last) {
-        _beginPlay();
+    if (widget.repeat) {
+      for (var it in widget.storyItems) {
+        it.isSeenBefore = false;
       }
-    } else {
-      // this is the last page, progress animation should skip to end
-      _animationController!.animateTo(
-        1.0,
-        duration: Duration(milliseconds: 10),
-      );
+      setState(() {
+        _currentIndex = 0;
+      });
+      _play();
     }
   }
 
-  void _clearDebouncer() {
-    _nextDebouncer?.cancel();
-    _nextDebouncer = null;
+  // --- Debouncer Logic (for long press/pause) ---
+
+  void _cancelDebouncer() {
+    _debounceTimer?.cancel();
+    _debounceTimer = null;
   }
 
-  void _removeNextHold() {
-    _nextDebouncer?.cancel();
-    _nextDebouncer = null;
+  void _startDebouncer() {
+    _debounceTimer?.cancel();
+    _debounceTimer = Timer(const Duration(milliseconds: 500), () {});
   }
 
-  void _holdNext() {
-    _nextDebouncer?.cancel();
-    _nextDebouncer = Timer(Duration(milliseconds: 500), () {});
-  }
+  // --- UI Building ---
 
   @override
   Widget build(BuildContext context) {
+    if (widget.storyItems.isEmpty) return const SizedBox.shrink();
+
     return Container(
       color: Colors.white,
       child: Stack(
         children: <Widget>[
-          _currentView,
-          Visibility(
-            visible: widget.progressPosition != ProgressPosition.none,
-            child: Align(
-              alignment: widget.progressPosition == ProgressPosition.top
-                  ? Alignment.topCenter
-                  : Alignment.bottomCenter,
-              // we use SafeArea here for notched and bezeles phones
-              child: SafeArea(
-                bottom: widget.inline ? false : true,
-                child: Container(
-                  padding: widget.indicatorOuterPadding,
-                  child: PageBar(
-                    widget.storyItems
-                        .map((it) => PageData(it.duration, it.shown))
-                        .toList(),
-                    this._currentAnimation,
-                    key: UniqueKey(),
-                    indicatorHeight: widget.indicatorHeight,
-                    indicatorColor: widget.indicatorColor,
-                    indicatorForegroundColor: widget.indicatorForegroundColor,
-                    isRtl: widget.isRtl,
+          // 1. The Story Content
+          _buildStoryView(),
+
+          // 2. The Progress Bars
+          if (widget.progressPosition != ProgressPosition.none)
+            _buildIndicators(),
+
+          // 3. Gesture Detectors (Overlay)
+          _wrapWithVerticalSwipe(_buildGestures()),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildStoryView() {
+    return KeyedSubtree(
+      key: ValueKey(_currentIndex),
+      child: _currentStoryItem.view,
+    );
+  }
+
+  Widget _buildIndicators() {
+    return Align(
+      alignment: widget.progressPosition == ProgressPosition.top
+          ? Alignment.topCenter
+          : Alignment.bottomCenter,
+      child: SafeArea(
+        bottom: widget.inline ? false : true,
+        child: Container(
+          padding: widget.indicatorMargin,
+          child: PageBar(
+            widget.storyItems
+                .map((it) => PageData(it.storyDuration, it.isSeenBefore))
+                .toList(),
+            _currentAnimation,
+            indicatorHeight: widget.indicatorHeight,
+            indicatorColor: widget.indicatorColor,
+            indicatorForegroundColor: widget.indicatorForegroundColor,
+            isRtl: widget.isRtl,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGestures() {
+    return Padding(
+      padding: widget.buttonPadding,
+      child: Column(
+        children: [
+          Expanded(
+            child: Row(
+              children: [
+                // Previous / Left Side
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapDown: (_) => widget.controller.pause(),
+                    onTapCancel: () => widget.controller.play(),
+                    onTapUp: (_) {
+                      if (_debounceTimer?.isActive == false) {
+                        widget.controller.play();
+                      } else {
+                        widget.controller.previous();
+                      }
+                    },
                   ),
                 ),
-              ),
-            ),
-          ),
-
-          Padding(
-            padding: widget.buttonPadding,
-            child: Align(
-              alignment: Alignment.centerRight,
-              heightFactor: 1,
-              child: GestureDetector(
-                onTapDown: (details) {
-                  widget.controller.pause();
-                },
-                onTapCancel: () {
-                  widget.controller.play();
-                },
-                onTapUp: (details) {
-                  // if debounce timed out (not active) then continue anim
-                  if (_nextDebouncer?.isActive == false) {
-                    widget.controller.play();
-                  } else {
-                    widget.controller.next();
-                  }
-                },
-                onVerticalDragStart: widget.onVerticalSwipeComplete == null
-                    ? null
-                    : (details) {
-                        widget.controller.pause();
-                      },
-                onVerticalDragCancel: widget.onVerticalSwipeComplete == null
-                    ? null
-                    : () {
+                // Next / Right Side
+                Expanded(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onTapDown: (_) => widget.controller.pause(),
+                    onTapCancel: () => widget.controller.play(),
+                    onTapUp: (_) {
+                      if (_debounceTimer?.isActive == false) {
                         widget.controller.play();
-                      },
-                onVerticalDragUpdate: widget.onVerticalSwipeComplete == null
-                    ? null
-                    : (details) {
-                        if (verticalDragInfo == null) {
-                          verticalDragInfo = VerticalDragInfo();
-                        }
-
-                        verticalDragInfo!.update(details.primaryDelta!);
-
-                        // TODO: provide callback interface for animation purposes
-                      },
-                onVerticalDragEnd: widget.onVerticalSwipeComplete == null
-                    ? null
-                    : (details) {
-                        widget.controller.play();
-                        // finish up drag cycle
-                        if (!verticalDragInfo!.cancel &&
-                            widget.onVerticalSwipeComplete != null) {
-                          widget.onVerticalSwipeComplete!(
-                            verticalDragInfo!.direction,
-                          );
-                        }
-
-                        verticalDragInfo = null;
-                      },
-              ),
-            ),
-          ),
-
-          Padding(
-            padding: widget.buttonPadding,
-            child: Align(
-              alignment: AlignmentDirectional.centerStart,
-              heightFactor: 1,
-              child: SizedBox(
-                width: MediaQuery.sizeOf(context).width * 0.5,
-                child: GestureDetector(
-                  onTapDown: (details) {
-                    widget.controller.pause();
-                  },
-                  onTapCancel: () {
-                    widget.controller.play();
-                  },
-                  onTapUp: (details) {
-                    // if debounce timed out (not active) then continue anim
-                    if (_nextDebouncer?.isActive == false) {
-                      widget.controller.play();
-                    } else {
-                      widget.controller.previous();
-                    }
-                  },
+                      } else {
+                        widget.controller.next();
+                      }
+                    },
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
         ],
       ),
+    );
+    // Note: Swiping logic was removed from the simplified Row above for clarity.
+    // If vertical swipe is strictly needed alongside taps, wrap the whole Row
+    // in the Vertical Swipe Gesture Detector below.
+  }
+
+  Widget _wrapWithVerticalSwipe(Widget child) {
+    if (widget.onVerticalSwipeComplete == null) return child;
+
+    return GestureDetector(
+      onVerticalDragStart: (_) => widget.controller.pause(),
+      onVerticalDragCancel: () => widget.controller.play(),
+      onVerticalDragUpdate: (details) {
+        _verticalDragInfo ??= VerticalDragInfo();
+        _verticalDragInfo!.update(details.primaryDelta!);
+      },
+      onVerticalDragEnd: (_) {
+        widget.controller.play();
+        if (_verticalDragInfo != null && !(_verticalDragInfo!.cancel)) {
+          widget.onVerticalSwipeComplete!(_verticalDragInfo!.direction);
+        }
+        _verticalDragInfo = null;
+      },
+      child: child,
     );
   }
 }

@@ -14,18 +14,18 @@ class StoryVideo extends StatefulWidget {
   final Widget? loadingWidget;
   final Widget? errorWidget;
 
-  StoryVideo(
+  const StoryVideo(
     this.videoLoader, {
-    Key? key,
+    super.key,
     this.storyController,
     this.loadingWidget,
     this.errorWidget,
-  }) : super(key: key ?? UniqueKey());
+  });
 
-  static StoryVideo url(
+  factory StoryVideo.url(
     String url, {
     StoryController? controller,
-    Map<String, dynamic>? requestHeaders,
+    Map<String, String>? requestHeaders,
     Key? key,
     Widget? loadingWidget,
     Widget? errorWidget,
@@ -40,96 +40,121 @@ class StoryVideo extends StatefulWidget {
   }
 
   @override
-  State<StatefulWidget> createState() {
-    return StoryVideoState();
-  }
+  State<StoryVideo> createState() => _StoryVideoState();
 }
 
-class StoryVideoState extends State<StoryVideo> {
-  Future<void>? playerLoader;
-
-  StreamSubscription? _streamSubscription;
-
-  BetterPlayerController? playerController;
+class _StoryVideoState extends State<StoryVideo> {
+  StreamSubscription<PlaybackState>? _streamSubscription;
+  BetterPlayerController? _playerController;
 
   @override
   void initState() {
     super.initState();
-
-    widget.storyController!.pause();
-
-    widget.videoLoader.loadVideo(
-      () {
-        if (widget.videoLoader.state == LoadState.success) {
-          this.playerController = BetterPlayerController(
-            betterPlayerDataSource: BetterPlayerDataSource.file(
-              widget.videoLoader.videoFile!.path,
-            ),
-            BetterPlayerConfiguration(
-              autoPlay: false,
-              autoDispose: false,
-              fit: BoxFit.contain,
-              aspectRatio: 0.1,
-              controlsConfiguration: BetterPlayerControlsConfiguration(
-                showControls: false,
-                loadingWidget: widget.loadingWidget,
-              ),
-            ),
-          );
-
-          playerController!.addEventsListener((event) {
-            if (event.betterPlayerEventType ==
-                BetterPlayerEventType.initialized && mounted) {
-              setState(() {});
-              widget.storyController!.play();
-            }
-          });
-
-          if (widget.storyController != null) {
-            _streamSubscription = widget.storyController!.playbackNotifier
-                .listen((playbackState) {
-                  if (playbackState == PlaybackState.pause) {
-                    playerController!.pause();
-                  } else {
-                    playerController!.play();
-                  }
-                });
-          }
-        } else {
-          setState(() {});
-        }
-      },
-      () {
-        if (mounted) {
-          setState(() {
-            widget.videoLoader.showLoading();
-          });
-        }
-      },
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      color: Colors.black,
-      height: double.infinity,
-      width: double.infinity,
-      child: VideoContentView(
-        videoLoadState: widget.videoLoader.state,
-        playerController: playerController,
-        loadingWidget: widget.loadingWidget,
-        errorWidget: widget.errorWidget,
-      ),
-    );
+    // Pause the story immediately while video loads
+    widget.storyController?.pause();
+    _loadVideo();
   }
 
   @override
   void dispose() {
-    playerController?.pause();
-    playerController?.videoPlayerController?.pause();
-    playerController?.dispose();
+    widget.videoLoader.dispose();
     _streamSubscription?.cancel();
+    _playerController?.pause();
+    _playerController?.dispose();
     super.dispose();
+  }
+
+  void _loadVideo() {
+    widget.videoLoader.loadVideo(_onLoadSuccess, onLoading: _onLoading);
+  }
+
+  void _onLoading() {
+    if (mounted) {
+      setState(() {
+        widget.videoLoader.showLoading();
+      });
+    }
+  }
+
+  void _onLoadSuccess() {
+    if (!mounted) return;
+
+    if (widget.videoLoader.state == LoadState.success) {
+      final file = widget.videoLoader.videoFile;
+
+      if (file == null) {
+        setState(
+          () {},
+        ); // Refresh to show error if file is null despite success
+        return;
+      }
+
+      // Initialize Controller
+      _playerController = BetterPlayerController(
+        const BetterPlayerConfiguration(
+          autoPlay: false,
+          autoDispose: false,
+          fit: BoxFit.contain,
+          aspectRatio: 0.1,
+          controlsConfiguration: BetterPlayerControlsConfiguration(
+            showControls: false,
+          ),
+        ),
+        betterPlayerDataSource: BetterPlayerDataSource.file(file.path),
+      );
+
+      // Listen for Video Initialization
+      _playerController!.addEventsListener((event) {
+        if (event.betterPlayerEventType == BetterPlayerEventType.initialized) {
+          if (mounted) {
+            setState(() {}); // Rebuild to show the player
+            widget.storyController?.play();
+          }
+        }
+      });
+
+      // Setup Story Controller Listener
+      _setupStoryListener();
+    } else {
+      setState(() {});
+    }
+  }
+
+  void _setupStoryListener() {
+    if (widget.storyController == null) return;
+
+    _streamSubscription = widget.storyController!.playbackNotifier.listen((
+      playbackState,
+    ) {
+      if (_playerController == null) return;
+
+      if (playbackState == PlaybackState.pause) {
+        _playerController!.pause();
+      } else {
+        _playerController!.play();
+      }
+    });
+
+    // Sync initial state immediately after loading
+    if (widget.storyController!.playbackNotifier.value == PlaybackState.pause) {
+      _playerController?.pause();
+    } else {
+      _playerController?.play();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox.expand(
+      child: ColoredBox(
+        color: Colors.black,
+        child: VideoContentView(
+          videoLoadState: widget.videoLoader.state,
+          playerController: _playerController,
+          loadingWidget: widget.loadingWidget,
+          errorWidget: widget.errorWidget,
+        ),
+      ),
+    );
   }
 }
