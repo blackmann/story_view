@@ -33,7 +33,7 @@ class VideoLoader {
     try {
       _subscription?.cancel();
 
-      final stream = DefaultCacheManager().getFileStream(
+      final Stream<FileResponse> stream = DefaultCacheManager().getFileStream(
         this.url,
         headers: this.requestHeaders,
       );

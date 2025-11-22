@@ -13,4 +13,6 @@ dependencies:
   rxdart: ^0.28.0
   collection: ^1.19.1
   better_player_plus: ^1.1.5
+  wakelock_plus: ^1.4.0
+
 

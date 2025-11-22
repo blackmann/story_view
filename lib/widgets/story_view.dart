@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../controller/story_controller.dart';
 import '../utils/enum.dart';
@@ -69,7 +70,7 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     if (widget.storyItems.isEmpty) return;
-
+    WakelockPlus.enable();
     // Find the first story that hasn't been seen yet
     final firstUnseenIndex = widget.storyItems.indexWhere(
       (it) => !it.isSeenBefore,
@@ -118,6 +119,7 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
 
   @override
   void dispose() {
+    WakelockPlus.disable();
     _cancelDebouncer();
     _animationController?.dispose();
     _playbackSubscription?.cancel();
@@ -222,7 +224,7 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
 
   void _startDebouncer() {
     _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 500), () {});
+    _debounceTimer = Timer(const Duration(milliseconds: 500), () => null);
   }
 
   // --- UI Building ---
@@ -231,22 +233,18 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
   Widget build(BuildContext context) {
     if (widget.storyItems.isEmpty) return const SizedBox.shrink();
 
-    return Container(
-      color: Colors.white,
-      child: Stack(
-        children: <Widget>[
-          // 1. The Story Content
-          _buildStoryView(),
+    return Stack(
+      children: <Widget>[
+        // 1. The Story Content
+        _buildStoryView(),
 
-          // 2. The Progress Bars
-          if (widget.progressPosition != ProgressPosition.none)
-            _buildIndicators(),
+        // 2. The Progress Bars
+        if (widget.progressPosition != ProgressPosition.none)
+          _buildIndicators(),
 
-          // 3. Gesture Detectors (Overlay)
-          _wrapWithVerticalSwipe(),
-          _buildGestures(),
-        ],
-      ),
+        // 3. Gesture Detectors (Overlay)
+        _wrapWithVerticalSwipe(child: _buildGestures()),
+      ],
     );
   }
 
@@ -293,6 +291,7 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.translucent,
+                    onDoubleTap: widget.onDoubleTap,
                     onTapDown: (_) => widget.controller.pause(),
                     onTapCancel: () => widget.controller.play(),
                     onTapUp: (_) {
@@ -308,6 +307,7 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
                 Expanded(
                   child: GestureDetector(
                     behavior: HitTestBehavior.translucent,
+                    onDoubleTap: widget.onDoubleTap,
                     onTapDown: (_) => widget.controller.pause(),
                     onTapCancel: () => widget.controller.play(),
                     onTapUp: (_) {
@@ -330,11 +330,10 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
     // in the Vertical Swipe Gesture Detector below.
   }
 
-  Widget _wrapWithVerticalSwipe() {
+  Widget _wrapWithVerticalSwipe({Widget? child}) {
     if (widget.onVerticalSwipeComplete == null) return SizedBox.shrink();
 
     return GestureDetector(
-      onDoubleTap: widget.onDoubleTap,
       onVerticalDragStart: (_) => widget.controller.pause(),
       onVerticalDragCancel: () => widget.controller.play(),
       onVerticalDragUpdate: (details) {
@@ -348,6 +347,7 @@ class _StoryViewState extends State<StoryView> with TickerProviderStateMixin {
         }
         _verticalDragInfo = null;
       },
+      child: child,
     );
   }
 }

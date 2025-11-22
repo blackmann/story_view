@@ -45,7 +45,7 @@ class StoryVideo extends StatefulWidget {
 
 class _StoryVideoState extends State<StoryVideo> {
   StreamSubscription<PlaybackState>? _streamSubscription;
-  BetterPlayerController? _playerController;
+  BetterPlayerController? _videoPlayerController;
 
   @override
   void initState() {
@@ -58,8 +58,8 @@ class _StoryVideoState extends State<StoryVideo> {
   void dispose() {
     widget.videoLoader.dispose();
     _streamSubscription?.cancel();
-    _playerController?.pause();
-    _playerController?.dispose();
+    _videoPlayerController?.pause();
+    _videoPlayerController?.dispose();
     super.dispose();
   }
 
@@ -79,17 +79,24 @@ class _StoryVideoState extends State<StoryVideo> {
     if (!mounted) return;
 
     if (widget.videoLoader.state == LoadState.success) {
-      final file = widget.videoLoader.videoFile;
+      initializeVideo();
+      // Setup Story Controller Listener
+      _setupStoryListener();
+    } else {
+      setState(() {});
+    }
+  }
 
-      if (file == null) {
-        setState(
-          () {},
-        ); // Refresh to show error if file is null despite success
-        return;
-      }
+  Future<void> initializeVideo() async {
+    if (widget.videoLoader.state != LoadState.success) return;
+    final file = widget.videoLoader.videoFile;
 
-      // Initialize Controller
-      _playerController = BetterPlayerController(
+    if (file == null) {
+      setState(() {});
+      return;
+    }
+
+    BetterPlayerConfiguration betterPlayerConfiguration =
         const BetterPlayerConfiguration(
           autoPlay: false,
           autoDispose: false,
@@ -98,24 +105,21 @@ class _StoryVideoState extends State<StoryVideo> {
           controlsConfiguration: BetterPlayerControlsConfiguration(
             showControls: false,
           ),
-        ),
-        betterPlayerDataSource: BetterPlayerDataSource.file(file.path),
-      );
+        );
 
-      // Listen for Video Initialization
-      _playerController!.addEventsListener((event) {
-        if (event.betterPlayerEventType == BetterPlayerEventType.initialized) {
-          if (mounted) {
-            setState(() {}); // Rebuild to show the player
-            widget.storyController?.play();
-          }
-        }
-      });
+    BetterPlayerDataSource dataSource = BetterPlayerDataSource(
+      BetterPlayerDataSourceType.file,
+      file.path,
+    );
 
-      // Setup Story Controller Listener
-      _setupStoryListener();
-    } else {
+    _videoPlayerController = BetterPlayerController(betterPlayerConfiguration);
+
+    await _videoPlayerController!.setupDataSource(dataSource);
+
+    if (mounted) {
       setState(() {});
+      widget.storyController?.play();
+      _videoPlayerController!.play();
     }
   }
 
@@ -125,35 +129,38 @@ class _StoryVideoState extends State<StoryVideo> {
     _streamSubscription = widget.storyController!.playbackNotifier.listen((
       playbackState,
     ) {
-      if (_playerController == null) return;
+      if (_videoPlayerController == null) return;
 
       if (playbackState == PlaybackState.pause) {
-        _playerController!.pause();
-      } else {
-        _playerController!.play();
+        _videoPlayerController!.pause();
+      } else if (playbackState == PlaybackState.play) {
+        _videoPlayerController!.play();
       }
     });
-
-    // Sync initial state immediately after loading
-    if (widget.storyController!.playbackNotifier.value == PlaybackState.pause) {
-      _playerController?.pause();
-    } else {
-      _playerController?.play();
-    }
   }
 
   @override
   Widget build(BuildContext context) {
     return SizedBox.expand(
-      child: ColoredBox(
-        color: Colors.black,
-        child: VideoContentView(
-          videoLoadState: widget.videoLoader.state,
-          playerController: _playerController,
-          loadingWidget: widget.loadingWidget,
-          errorWidget: widget.errorWidget,
-        ),
-      ),
+      child: _videoPlayerController == null
+          ? widget.loadingWidget ??
+                const SizedBox(
+                  width: 70,
+                  height: 70,
+                  child: CircularProgressIndicator(
+                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
+                    strokeWidth: 3,
+                  ),
+                )
+          : ColoredBox(
+              color: Colors.black,
+              child: VideoContentView(
+                videoLoadState: widget.videoLoader.state,
+                playerController: _videoPlayerController!,
+                loadingWidget: widget.loadingWidget,
+                errorWidget: widget.errorWidget,
+              ),
+            ),
     );
   }
 }

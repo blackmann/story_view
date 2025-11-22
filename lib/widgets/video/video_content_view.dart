@@ -5,7 +5,7 @@ import '../../utils/enum.dart';
 
 class VideoContentView extends StatelessWidget {
   final LoadState videoLoadState;
-  final BetterPlayerController? playerController;
+  final BetterPlayerController playerController;
   final Widget? loadingWidget;
   final Widget? errorWidget;
 
@@ -19,14 +19,14 @@ class VideoContentView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    print('VideoContentView: $videoLoadState');
     if (videoLoadState == LoadState.success &&
-        playerController != null &&
-        playerController!.videoPlayerController!.value.initialized) {
+        playerController.videoPlayerController!.value.initialized) {
       return Center(
         child: AspectRatio(
           aspectRatio:
-              playerController!.videoPlayerController!.value.aspectRatio,
-          child: BetterPlayer(controller: playerController!),
+              playerController.videoPlayerController!.value.aspectRatio,
+          child: BetterPlayer(controller: playerController),
         ),
       );
     } else if (videoLoadState == LoadState.loading) {
